@@ -1,179 +1,310 @@
-# sentinel-threat-hunt-brute-force
-SOC threat hunting investigation detecting brute force login attempts using Microsoft Sentinel and Azure Sign-in logs.
+# SOC Incident Response Report  
+## Brute Force Detection Investigation
 
-# SOC Threat Hunt Investigation: Brute Force Login Detection
+<img width="1024" height="1536" alt="image" src="https://github.com/user-attachments/assets/fd9f4d67-f875-467e-b5e4-db96535268fd" />
 
-## Overview
 
-This project documents a **threat hunting investigation** performed using **Microsoft Sentinel and Azure Sign-in Logs** to detect potential brute force login activity against a user account.
-
-Brute force attacks occur when an attacker repeatedly attempts to authenticate using different password combinations in order to gain unauthorized access.
-
-This investigation identifies suspicious login patterns that may indicate credential attack activity.
+**Framework:** NIST SP 800-61  
+**Environment:** Microsoft Sentinel / Microsoft Defender for Endpoint  
 
 ---
 
-# Scenario
+# Overview
 
-The security team observed an unusual spike in failed login attempts within Azure authentication logs.
+This project documents a Security Operations Center (SOC) investigation into a brute force login attack detected within a Microsoft Sentinel environment.
 
-Management requested an investigation to determine whether any accounts were being targeted by a **brute force login attack**.
+The investigation was conducted using telemetry collected from Microsoft Defender for Endpoint and analyzed through Microsoft Sentinel and Azure Log Analytics.
 
-The goal of this investigation was to:
+The goal of the investigation was to:
 
-- Identify repeated failed login attempts
-- Determine whether login attempts originated from multiple locations
-- Identify potential account compromise
-- Notify management if malicious activity was detected
-
----
-
-# Target Environment
-
-```
-Log Source: Azure SignInLogs
-Platform: Microsoft Sentinel
-Investigation Type: Threat Hunting
-```
+- Detect repeated authentication failures
+- Identify potential brute-force login attempts
+- Verify whether any successful compromises occurred
+- Implement containment measures to reduce the attack surface
 
 ---
 
-# Threat Hunting Hypothesis
+# Incident Response Framework
 
-An attacker may be attempting to gain access to a user account through repeated login attempts from multiple IP addresses.
+This investigation follows the **NIST SP 800-61 Incident Response Lifecycle**:
 
-Indicators may include:
-
-- High number of failed login attempts
-- Login attempts from multiple geographic locations
-- Rapid authentication attempts within a short time period
-
----
-
-# Step 1 — Detect Failed Login Attempts
-
-The **SigninLogs** table was queried to identify repeated authentication failures.
-
-```kql
-SigninLogs
-| where ResultType != 0
-| summarize FailedAttempts = count() by UserPrincipalName, IPAddress, bin(TimeGenerated, 5m)
-| where FailedAttempts > 5
-| order by FailedAttempts desc
-```
-
-This query identifies accounts experiencing multiple failed login attempts within a short time window.
+1. Preparation  
+2. Detection and Analysis  
+3. Containment, Eradication, and Recovery  
+4. Post-Incident Activities  
+5. Closure  
 
 ---
 
-# Step 2 — Identify Potential Brute Force Behavior
+# 1. Preparation
 
-To identify accounts experiencing excessive authentication failures, the following query was used:
+Prior to the incident, monitoring and response capabilities were already established within the environment.
 
-```kql
-SigninLogs
-| where ResultType != 0
-| summarize FailedLoginAttempts = count() by UserPrincipalName, IPAddress
-| where FailedLoginAttempts >= 10
-| order by FailedLoginAttempts desc
-```
+## Roles and Responsibilities
 
-This query highlights accounts receiving repeated failed authentication attempts from the same IP address.
+**SOC Analyst**
 
----
+- Monitor security alerts  
+- Investigate incidents  
+- Document findings  
 
-# Step 3 — Identify Geographic Login Patterns
+**Security Operations Team**
 
-The following query was used to determine whether login attempts originated from multiple geographic locations.
+- Provide escalation and investigation support  
 
-```kql
-SigninLogs
-| summarize LoginAttempts = count() by UserPrincipalName, Location
-| order by LoginAttempts desc
-```
+**Incident Response Lead**
 
-Multiple login attempts originating from different countries or regions may indicate a credential attack.
+- Coordinate containment and remediation actions  
 
 ---
 
-# Step 4 — Investigate Login Activity
+## Security Tools
 
-To investigate a specific user account, the following query was used:
-
-```kql
-let UserInQuestion = "user@domain.com";
-SigninLogs
-| where UserPrincipalName == UserInQuestion
-| project TimeGenerated, IPAddress, Location, ResultType, AppDisplayName
-| order by TimeGenerated desc
-```
-
-This query provides detailed insight into login activity for the targeted account.
+- Microsoft Sentinel – centralized SIEM monitoring and analytics  
+- Microsoft Defender for Endpoint – endpoint telemetry collection  
+- Azure Log Analytics Workspace – centralized log storage and KQL querying  
 
 ---
 
-# Timeline of Events
+## Logging Pipeline
 
-| Time | Event |
-|-----|------|
-| Initial authentication failures detected |
-| Multiple login attempts observed |
-| Login attempts originated from multiple IP addresses |
-| Investigation initiated |
+Authentication attempts on virtual machines generate local log entries.
 
----
+These logs are:
 
-# Indicators of Compromise
+1. Collected by Microsoft Defender for Endpoint  
+2. Stored within the **DeviceLogonEvents** table  
+3. Forwarded to **Azure Log Analytics**  
+4. Analyzed by **Microsoft Sentinel analytics rules**
 
-Potential indicators observed during brute force attacks include:
-
-- High volume of failed login attempts
-- Authentication attempts from unfamiliar IP addresses
-- Login attempts from multiple geographic locations
+This pipeline enables detection of suspicious authentication activity such as brute-force login attempts.
 
 ---
 
-# MITRE ATT&CK Mapping
+# 2. Detection and Analysis
+
+## Alert Rule Creation
+
+A scheduled analytics rule was created in Microsoft Sentinel to detect brute-force login attempts.
+
+### Detection Logic
+
+The rule detects when a remote IP address repeatedly fails authentication against the same virtual machine within a five-hour period.
+
+---
+
+## Detection Query
+
+    DeviceLogonEvents
+    | where ActionType == "LogonFailed" and TimeGenerated > ago(5h)
+    | summarize EventCount = count() by RemoteIP, DeviceName
+    | where EventCount >= 50
+
+---
+
+## Query Explanation
+
+The query performs the following actions:
+
+- Searches the **DeviceLogonEvents** table
+- Filters events where the action type equals **LogonFailed**
+- Limits results to the **last five hours**
+- Groups events by:
+  - Remote IP address
+  - Target device name
+- Counts the number of failed login attempts
+- Returns results where **50 or more failures occurred**
+
+---
+
+# Alert Results
+
+| Remote IP | Device Name | Failed Attempts |
+|----------|-------------|----------------|
+| 47.97.127.96 | otlab.z5bvzlx0idectyct0okhu05h | 134 |
+| 10.0.0.8 | vmlinux.z5bvzlx0idectyct0okhu05h | 165 |
+| 20.113.160.179 | ridge-vm-test | 260 |
+| 88.214.25.124 | cruxe | 61 |
+| 210.211.124.110 | analystyd | 69 |
+| 46.202.141.248 | terr-mde-test | 86 |
+
+---
+
+## Observations
+
+Several external IP addresses attempted repeated authentication attempts against multiple virtual machines.
+
+The highest volume of failed attempts observed was:
+
+- **260 failed login attempts**
+- **Source IP:** 20.113.160.179
+- **Target host:** ridge-vm-test
+
+Additionally, an internal IP address **10.0.0.8** generated repeated failed login attempts. Because this is a private address, it likely originated from an internal system or automated process within the lab environment.
+
+These activities align with the MITRE ATT&CK technique:
 
 | Technique | ID |
 |----------|----|
 | Brute Force | T1110 |
-| Valid Accounts | T1078 |
 
 ---
 
-# Summary
+# Verification of Successful Logins
 
-The investigation analyzed Azure authentication logs to determine whether brute force login attempts were occurring within the environment.
-
-By analyzing repeated authentication failures, IP addresses, and login locations, the security team was able to identify potential suspicious login activity.
-
-Monitoring authentication telemetry through Microsoft Sentinel allows analysts to quickly detect credential attack patterns and respond before accounts are compromised.
+To determine whether the brute-force attempts resulted in a successful compromise, a follow-up query was executed.
 
 ---
 
-# Response
+## Success Verification Query
 
-If a brute force attack is confirmed, recommended response actions include:
+    let attackers = dynamic([
+    "47.97.127.96",
+    "20.113.160.179",
+    "88.214.25.124",
+    "210.211.124.110",
+    "46.202.141.248"
+    ]);
 
-- Temporarily locking the targeted account
-- Enabling conditional access policies
-- Enforcing multi-factor authentication (MFA)
-- Investigating associated IP addresses
-- Notifying management and the affected user
+    DeviceLogonEvents
+    | where ActionType == "LogonSuccess"
+    | where RemoteIP in (attackers)
+    | project TimeGenerated, DeviceName, AccountName, RemoteIP
+    | order by TimeGenerated desc
+
+---
+
+## Results
+
+The query returned **no successful authentication events** from the identified attacking IP addresses.
+
+This confirms that the brute-force attempts **did not result in a successful compromise**.
+
+---
+
+# 3. Containment, Eradication, and Recovery
+
+## Containment
+
+To prevent further brute-force login attempts, the **Network Security Group (NSG)** associated with the affected Azure virtual machine was modified.
+
+The NSG was configured to restrict inbound RDP traffic (port 3389) so that **only the analyst’s local workstation IP address** could access the VM.
+
+All other inbound traffic from the public internet was denied.
+
+---
+
+## NSG Security Control Implemented
+
+| Rule | Action |
+|-----|-------|
+Allow RDP from Analyst Local IP | Permitted |
+All other inbound RDP attempts | Denied |
+Public internet access to VM | Blocked |
+
+This configuration effectively removed the publicly exposed attack surface.
+
+---
+
+## Corporate Security Recommendation
+
+Based on the findings from this investigation, the following improvement was recommended:
+
+- Restrict inbound RDP access to trusted IP ranges only  
+- Prevent public internet exposure of remote administrative services  
+- Enforce these restrictions using **Azure Policy**
+
+---
+
+## Eradication
+
+The brute-force attack did **not result in a successful compromise**.
+
+Therefore:
+
+- No malware removal was required  
+- No persistence mechanisms were detected  
+- No credentials were confirmed exposed  
+
+No eradication actions were necessary.
+
+---
+
+## Recovery
+
+Systems remained operational and unaffected.
+
+After implementing the updated Network Security Group configuration, the system returned to normal monitoring status.
+
+---
+
+# 4. Post-Incident Activities
+
+After containment actions were completed, a post-incident review was conducted.
+
+---
+
+## Documentation of Findings
+
+The following investigation details were recorded:
+
+- Detection rule used
+- KQL queries executed during investigation
+- IP addresses responsible for failed authentication attempts
+- Targeted virtual machines
+- Verification that no successful logins occurred
+- Network Security Group changes implemented
+
+---
+
+## Lessons Learned
+
+The investigation highlighted the risks associated with **publicly exposed Remote Desktop Protocol (RDP) services**.
+
+Although the attack was unsuccessful, it demonstrated the importance of limiting administrative access to trusted sources.
+
+Recommended improvements include:
+
+- Restricting inbound access using Network Security Groups
+- Preventing VMs from deploying with open RDP access
+- Enforcing security baselines through Azure Policy
+
+---
+
+# 5. Closure
+
+After completing the investigation and containment actions, the environment was reviewed to confirm that no further malicious activity was present.
+
+---
+
+## Final Verification Steps
+
+- Confirmed that no successful login events occurred from attacker IP addresses
+- Verified that the Network Security Group now restricts RDP access
+- Ensured all investigation notes were documented
+
+---
+
+## Incident Classification
+
+**True Positive – No Compromise**
+
+A brute-force attack was successfully detected and validated through log analysis, but it did **not result in a system compromise**.
 
 ---
 
 # Tools Used
 
-- Microsoft Sentinel
-- Azure Sign-in Logs
+- Microsoft Sentinel  
+- Microsoft Defender for Endpoint  
+- Azure Log Analytics  
 - Kusto Query Language (KQL)
 
 ---
 
 # Key Takeaways
 
-- Brute force attacks can be detected through authentication log analysis
-- Microsoft Sentinel provides powerful query capabilities for threat hunting
-- Correlating login failures with IP and location data helps identify credential attacks
+- Internet-exposed RDP services attract automated brute-force attacks
+- Microsoft Sentinel detection rules can identify repeated authentication failures
+- Restricting RDP access significantly reduces attack surface
+- Security policies should prevent public exposure of administrative services
